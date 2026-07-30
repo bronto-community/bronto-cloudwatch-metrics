@@ -44,6 +44,21 @@ Parameters:
   FilterNamespace5:
     Type: String
     Default: __NONE__
+  FilterNamespace6:
+    Type: String
+    Default: __NONE__
+  FilterNamespace7:
+    Type: String
+    Default: __NONE__
+  FilterNamespace8:
+    Type: String
+    Default: __NONE__
+  FilterNamespace9:
+    Type: String
+    Default: __NONE__
+  FilterNamespace10:
+    Type: String
+    Default: __NONE__
 
   FailedDeliveryRetentionDays:
     Type: Number
@@ -51,6 +66,12 @@ Parameters:
     MinValue: 1
     MaxValue: 3653
     Description: Days to retain failed delivery records in the S3 backup bucket
+
+  LogRetentionInDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+    Description: Days to retain CloudWatch delivery logs
 
 Rules:
   RequireFilterForIncludeOrExclude:
@@ -68,13 +89,18 @@ Conditions:
   HasFilterNamespace3: !Not [!Equals [!Ref FilterNamespace3, __NONE__]]
   HasFilterNamespace4: !Not [!Equals [!Ref FilterNamespace4, __NONE__]]
   HasFilterNamespace5: !Not [!Equals [!Ref FilterNamespace5, __NONE__]]
+  HasFilterNamespace6: !Not [!Equals [!Ref FilterNamespace6, __NONE__]]
+  HasFilterNamespace7: !Not [!Equals [!Ref FilterNamespace7, __NONE__]]
+  HasFilterNamespace8: !Not [!Equals [!Ref FilterNamespace8, __NONE__]]
+  HasFilterNamespace9: !Not [!Equals [!Ref FilterNamespace9, __NONE__]]
+  HasFilterNamespace10: !Not [!Equals [!Ref FilterNamespace10, __NONE__]]
 
 Resources:
   FirehoseLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/kinesisfirehose/${ResourceNamePrefix}"
-      RetentionInDays: 30
+      RetentionInDays: !Ref LogRetentionInDays
       Tags:
         - Key: Integration
           Value: BrontoCloudWatchMetrics
@@ -105,6 +131,13 @@ Resources:
           - Id: ExpireFailedDeliveryRecords
             Status: Enabled
             ExpirationInDays: !Ref FailedDeliveryRetentionDays
+          - Id: AbortIncompleteMultipartUpload
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -138,7 +171,6 @@ Resources:
               - Effect: Allow
                 Action:
                   - s3:AbortMultipartUpload
-                  - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub "${FirehoseBackupBucket.Arn}/*"
               - Effect: Allow
@@ -242,6 +274,26 @@ Resources:
             - HasFilterNamespace5
             - Namespace: !Ref FilterNamespace5
             - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace6
+            - Namespace: !Ref FilterNamespace6
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace7
+            - Namespace: !Ref FilterNamespace7
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace8
+            - Namespace: !Ref FilterNamespace8
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace9
+            - Namespace: !Ref FilterNamespace9
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace10
+            - Namespace: !Ref FilterNamespace10
+            - !Ref AWS::NoValue
         - !Ref AWS::NoValue
       ExcludeFilters: !If
         - UseExcludeFilters
@@ -261,6 +313,26 @@ Resources:
           - !If
             - HasFilterNamespace5
             - Namespace: !Ref FilterNamespace5
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace6
+            - Namespace: !Ref FilterNamespace6
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace7
+            - Namespace: !Ref FilterNamespace7
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace8
+            - Namespace: !Ref FilterNamespace8
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace9
+            - Namespace: !Ref FilterNamespace9
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace10
+            - Namespace: !Ref FilterNamespace10
             - !Ref AWS::NoValue
         - !Ref AWS::NoValue
       Tags:
