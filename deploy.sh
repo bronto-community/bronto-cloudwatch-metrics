@@ -50,8 +50,8 @@ while IFS=, read -r profile aws_region stack_name bronto_region secret_name filt
       ;;
   esac
 
-  if [[ ! "$stack_name" =~ ^[a-zA-Z0-9._-]{1,40}$ ]]; then
-    echo "Line $line_number: stack_name must be 1-40 letters, numbers, dots, underscores, or hyphens." >&2
+  if [[ ! "$stack_name" =~ ^[a-zA-Z][-a-zA-Z0-9]{0,39}$ ]]; then
+    echo "Line $line_number: stack_name must start with a letter and contain 1-40 letters, numbers, or hyphens." >&2
     exit 1
   fi
 
