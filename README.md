@@ -8,7 +8,7 @@ The package contains:
 - `deploy.sh` — an idempotent multi-account deployment wrapper
 - `targets.example.csv` — example per-account, per-Region configuration
 
-Each target creates its own Firehose delivery stream, encrypted S3 failure-backup bucket, IAM roles, and CloudWatch Metric Stream using the OpenTelemetry 1.0 output format.
+Each target creates its own encrypted Firehose delivery stream, encrypted S3 failure-backup bucket, CloudWatch delivery logs, IAM roles, and CloudWatch Metric Stream using the OpenTelemetry 1.0 output format.
 
 ## Prerequisites
 
@@ -24,10 +24,10 @@ Use the same secret name in each account when practical. The deployment never re
 Copy `targets.example.csv` and add one row for each metric stream:
 
 ```csv
-profile,aws_region,stack_name,bronto_region,secret_name,filter_mode,namespace_1,namespace_2,namespace_3,namespace_4,namespace_5
-production,eu-west-1,bronto-metrics-production,eu,bronto/ingestion,Include,AWS/EC2,AWS/RDS,AWS/ApplicationELB,,
-staging,eu-west-1,bronto-metrics-staging,eu,bronto/ingestion,Include,AWS/Lambda,AWS/ECS,ContainerInsights,,
-audit,us-east-1,bronto-metrics-audit,us,bronto/ingestion,Exclude,AWS/Usage,,,,
+profile,aws_region,stack_name,bronto_region,secret_name,include_linked_accounts,filter_mode,namespace_1,namespace_2,namespace_3,namespace_4,namespace_5
+production,eu-west-1,bronto-metrics-production,eu,bronto/ingestion,false,Include,AWS/EC2,AWS/RDS,AWS/ApplicationELB,,
+staging,eu-west-1,bronto-metrics-staging,eu,bronto/ingestion,false,Include,AWS/Lambda,AWS/ECS,ContainerInsights,,
+monitoring,us-east-1,bronto-metrics-monitoring,us,bronto/ingestion,true,Exclude,AWS/Usage,,,,
 ```
 
 `filter_mode` supports:
@@ -35,6 +35,13 @@ audit,us-east-1,bronto-metrics-audit,us,bronto/ingestion,Exclude,AWS/Usage,,,,
 - `All` — stream every CloudWatch namespace; namespace columns are ignored
 - `Include` — stream only the listed namespaces
 - `Exclude` — stream every namespace except those listed
+
+Set `include_linked_accounts` to `true` only when deploying in a CloudWatch monitoring account that should stream metrics from its linked source accounts. This setting applies to the target Region.
+
+CloudWatch Metric Streams always include `Minimum`, `Maximum`, `SampleCount`, and `Sum`. Additional statistics can be configured separately in CloudWatch and incur additional charges; this template does not enable them.
+
+> [!WARNING]
+> CloudWatch charges per metric update streamed, and Firehose charges for the data it processes. `All` can be an expensive default in accounts with many metrics. Prefer `Include` when you know which namespaces you need.
 
 The stack name is also used as the resource-name prefix, so it must be unique when you create more than one stream in the same account and Region.
 
@@ -45,7 +52,15 @@ cp targets.example.csv targets.csv
 ./deploy.sh targets.csv
 ```
 
-The script runs `aws cloudformation deploy` once per row. It creates missing stacks and updates existing stacks, making repeated runs safe.
+The script runs `aws cloudformation deploy` once per row. It creates missing stacks and updates existing stacks, making repeated runs safe. A failed or invalid target does not prevent later rows from running; the script prints a summary and exits non-zero if any target failed.
+
+The template uses Firehose server-side encryption with an AWS-owned key. Failed HTTP deliveries are written to an encrypted S3 bucket and expire after 90 days by default. The bucket is retained if the stack is deleted; set the `FailedDeliveryRetentionDays` template parameter directly if you need a different retention period.
+
+## Troubleshooting delivery
+
+The template enables Firehose delivery logging in the `/aws/kinesisfirehose/<stack-name>` CloudWatch log group. Check the `HttpEndpointDelivery` stream for the HTTP response code and Bronto response details before inspecting the failed records in S3.
+
+Firehose considers a response successful only when the endpoint returns HTTP `200`, an uncompressed `application/json` body, and the required response fields. The response `requestId` must match the request and `timestamp` must be a number. See [Firehose HTTP endpoint request and response specifications](https://docs.aws.amazon.com/firehose/latest/dev/httpdeliveryrequestresponse.html) and [HTTP endpoint troubleshooting](https://docs.aws.amazon.com/firehose/latest/dev/http_troubleshooting.html).
 
 ## API key rotation
 
