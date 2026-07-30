@@ -1,0 +1,4 @@
+profile,aws_region,stack_name,bronto_region,secret_name,filter_mode,namespace_1,namespace_2,namespace_3,namespace_4,namespace_5
+production,eu-west-1,bronto-metrics-production,eu,bronto/ingestion,Include,AWS/EC2,AWS/RDS,AWS/ApplicationELB,,
+staging,eu-west-1,bronto-metrics-staging,eu,bronto/ingestion,Include,AWS/Lambda,AWS/ECS,ContainerInsights,,
+audit,us-east-1,bronto-metrics-audit,us,bronto/ingestion,Exclude,AWS/Usage,,,,

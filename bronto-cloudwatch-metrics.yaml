@@ -1,0 +1,205 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Send filtered CloudWatch metrics to Bronto through Amazon Data Firehose
+
+Parameters:
+  BrontoRegion:
+    Type: String
+    AllowedValues: [eu, us]
+    Description: Bronto environment that receives the metrics
+
+  BrontoApiKeySecretName:
+    Type: String
+    Description: Name of a Secrets Manager JSON secret with an apiKey field
+
+  ResourceNamePrefix:
+    Type: String
+    Default: bronto-cloudwatch-metrics
+    AllowedPattern: "^[a-zA-Z0-9._-]{1,40}$"
+    Description: Prefix for the Firehose and CloudWatch Metric Stream names
+
+  MetricFilterMode:
+    Type: String
+    Default: All
+    AllowedValues: [All, Include, Exclude]
+    Description: Stream all metrics, only selected namespaces, or all except selected namespaces
+
+  FilterNamespace1:
+    Type: String
+    Default: ""
+  FilterNamespace2:
+    Type: String
+    Default: ""
+  FilterNamespace3:
+    Type: String
+    Default: ""
+  FilterNamespace4:
+    Type: String
+    Default: ""
+  FilterNamespace5:
+    Type: String
+    Default: ""
+
+Rules:
+  RequireFilterForIncludeOrExclude:
+    Assertions:
+      - Assert: !Or
+          - !Equals [!Ref MetricFilterMode, All]
+          - !Not [!Equals [!Ref FilterNamespace1, ""]]
+        AssertDescription: FilterNamespace1 is required when MetricFilterMode is Include or Exclude
+
+Conditions:
+  UseIncludeFilters: !Equals [!Ref MetricFilterMode, Include]
+  UseExcludeFilters: !Equals [!Ref MetricFilterMode, Exclude]
+  HasFilterNamespace2: !Not [!Equals [!Ref FilterNamespace2, ""]]
+  HasFilterNamespace3: !Not [!Equals [!Ref FilterNamespace3, ""]]
+  HasFilterNamespace4: !Not [!Equals [!Ref FilterNamespace4, ""]]
+  HasFilterNamespace5: !Not [!Equals [!Ref FilterNamespace5, ""]]
+
+Resources:
+  FirehoseBackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  FirehoseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: firehose.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: FirehoseFailedDeliveryBackup
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:ListBucket
+                  - s3:ListBucketMultipartUploads
+                Resource: !GetAtt FirehoseBackupBucket.Arn
+              - Effect: Allow
+                Action:
+                  - s3:AbortMultipartUpload
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub "${FirehoseBackupBucket.Arn}/*"
+
+  FirehoseDeliveryStream:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Properties:
+      DeliveryStreamName: !Sub "${ResourceNamePrefix}-firehose"
+      DeliveryStreamType: DirectPut
+      HttpEndpointDestinationConfiguration:
+        EndpointConfiguration:
+          Name: Bronto
+          Url: !Sub "https://ingestion.${BrontoRegion}.bronto.io/aws/metrics"
+          AccessKey: !Sub "{{resolve:secretsmanager:${BrontoApiKeySecretName}:SecretString:apiKey}}"
+        BufferingHints:
+          IntervalInSeconds: 60
+          SizeInMBs: 1
+        RequestConfiguration:
+          ContentEncoding: GZIP
+        RetryOptions:
+          DurationInSeconds: 300
+        RoleARN: !GetAtt FirehoseRole.Arn
+        S3BackupMode: FailedDataOnly
+        S3Configuration:
+          BucketARN: !GetAtt FirehoseBackupBucket.Arn
+          BufferingHints:
+            IntervalInSeconds: 300
+            SizeInMBs: 5
+          CompressionFormat: GZIP
+          ErrorOutputPrefix: "firehose-errors/!{firehose:error-output-type}/"
+          RoleARN: !GetAtt FirehoseRole.Arn
+
+  CloudWatchMetricStreamRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: streams.metrics.cloudwatch.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WriteToBrontoFirehose
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - firehose:PutRecord
+                  - firehose:PutRecordBatch
+                Resource: !GetAtt FirehoseDeliveryStream.Arn
+
+  CloudWatchMetricStream:
+    Type: AWS::CloudWatch::MetricStream
+    Properties:
+      Name: !Sub "${ResourceNamePrefix}-stream"
+      FirehoseArn: !GetAtt FirehoseDeliveryStream.Arn
+      RoleArn: !GetAtt CloudWatchMetricStreamRole.Arn
+      OutputFormat: opentelemetry1.0
+      IncludeFilters: !If
+        - UseIncludeFilters
+        - - Namespace: !Ref FilterNamespace1
+          - !If
+            - HasFilterNamespace2
+            - Namespace: !Ref FilterNamespace2
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace3
+            - Namespace: !Ref FilterNamespace3
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace4
+            - Namespace: !Ref FilterNamespace4
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace5
+            - Namespace: !Ref FilterNamespace5
+            - !Ref AWS::NoValue
+        - !Ref AWS::NoValue
+      ExcludeFilters: !If
+        - UseExcludeFilters
+        - - Namespace: !Ref FilterNamespace1
+          - !If
+            - HasFilterNamespace2
+            - Namespace: !Ref FilterNamespace2
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace3
+            - Namespace: !Ref FilterNamespace3
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace4
+            - Namespace: !Ref FilterNamespace4
+            - !Ref AWS::NoValue
+          - !If
+            - HasFilterNamespace5
+            - Namespace: !Ref FilterNamespace5
+            - !Ref AWS::NoValue
+        - !Ref AWS::NoValue
+
+Outputs:
+  FirehoseDeliveryStreamArn:
+    Value: !GetAtt FirehoseDeliveryStream.Arn
+  CloudWatchMetricStreamArn:
+    Value: !GetAtt CloudWatchMetricStream.Arn
+  FailedDeliveryBucket:
+    Value: !Ref FirehoseBackupBucket
