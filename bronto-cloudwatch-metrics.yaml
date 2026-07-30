@@ -14,8 +14,14 @@ Parameters:
   ResourceNamePrefix:
     Type: String
     Default: bronto-cloudwatch-metrics
-    AllowedPattern: "^[a-zA-Z0-9._-]{1,40}$"
+    AllowedPattern: "^[a-zA-Z][-a-zA-Z0-9]{0,39}$"
     Description: Prefix for the Firehose and CloudWatch Metric Stream names
+
+  IncludeLinkedAccountsMetrics:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Include metrics from linked source accounts in a CloudWatch monitoring account
 
   MetricFilterMode:
     Type: String
@@ -25,37 +31,66 @@ Parameters:
 
   FilterNamespace1:
     Type: String
-    Default: ""
+    Default: __NONE__
   FilterNamespace2:
     Type: String
-    Default: ""
+    Default: __NONE__
   FilterNamespace3:
     Type: String
-    Default: ""
+    Default: __NONE__
   FilterNamespace4:
     Type: String
-    Default: ""
+    Default: __NONE__
   FilterNamespace5:
     Type: String
-    Default: ""
+    Default: __NONE__
+
+  FailedDeliveryRetentionDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    MaxValue: 3653
+    Description: Days to retain failed delivery records in the S3 backup bucket
 
 Rules:
   RequireFilterForIncludeOrExclude:
     Assertions:
       - Assert: !Or
           - !Equals [!Ref MetricFilterMode, All]
-          - !Not [!Equals [!Ref FilterNamespace1, ""]]
+          - !Not [!Equals [!Ref FilterNamespace1, __NONE__]]
         AssertDescription: FilterNamespace1 is required when MetricFilterMode is Include or Exclude
 
 Conditions:
+  IncludeLinkedAccountMetrics: !Equals [!Ref IncludeLinkedAccountsMetrics, "true"]
   UseIncludeFilters: !Equals [!Ref MetricFilterMode, Include]
   UseExcludeFilters: !Equals [!Ref MetricFilterMode, Exclude]
-  HasFilterNamespace2: !Not [!Equals [!Ref FilterNamespace2, ""]]
-  HasFilterNamespace3: !Not [!Equals [!Ref FilterNamespace3, ""]]
-  HasFilterNamespace4: !Not [!Equals [!Ref FilterNamespace4, ""]]
-  HasFilterNamespace5: !Not [!Equals [!Ref FilterNamespace5, ""]]
+  HasFilterNamespace2: !Not [!Equals [!Ref FilterNamespace2, __NONE__]]
+  HasFilterNamespace3: !Not [!Equals [!Ref FilterNamespace3, __NONE__]]
+  HasFilterNamespace4: !Not [!Equals [!Ref FilterNamespace4, __NONE__]]
+  HasFilterNamespace5: !Not [!Equals [!Ref FilterNamespace5, __NONE__]]
 
 Resources:
+  FirehoseLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/kinesisfirehose/${ResourceNamePrefix}"
+      RetentionInDays: 30
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
+
+  HttpEndpointLogStream:
+    Type: AWS::Logs::LogStream
+    Properties:
+      LogGroupName: !Ref FirehoseLogGroup
+      LogStreamName: HttpEndpointDelivery
+
+  S3BackupLogStream:
+    Type: AWS::Logs::LogStream
+    Properties:
+      LogGroupName: !Ref FirehoseLogGroup
+      LogStreamName: S3BackupDelivery
+
   FirehoseBackupBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -65,11 +100,19 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireFailedDeliveryRecords
+            Status: Enabled
+            ExpirationInDays: !Ref FailedDeliveryRetentionDays
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
 
   FirehoseRole:
     Type: AWS::IAM::Role
@@ -98,12 +141,22 @@ Resources:
                   - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub "${FirehoseBackupBucket.Arn}/*"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/kinesisfirehose/${ResourceNamePrefix}:log-stream:*"
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
 
   FirehoseDeliveryStream:
     Type: AWS::KinesisFirehose::DeliveryStream
     Properties:
       DeliveryStreamName: !Sub "${ResourceNamePrefix}-firehose"
       DeliveryStreamType: DirectPut
+      DeliveryStreamEncryptionConfigurationInput:
+        KeyType: AWS_OWNED_CMK
       HttpEndpointDestinationConfiguration:
         EndpointConfiguration:
           Name: Bronto
@@ -112,6 +165,10 @@ Resources:
         BufferingHints:
           IntervalInSeconds: 60
           SizeInMBs: 1
+        CloudWatchLoggingOptions:
+          Enabled: true
+          LogGroupName: !Ref FirehoseLogGroup
+          LogStreamName: !Ref HttpEndpointLogStream
         RequestConfiguration:
           ContentEncoding: GZIP
         RetryOptions:
@@ -123,9 +180,16 @@ Resources:
           BufferingHints:
             IntervalInSeconds: 300
             SizeInMBs: 5
+          CloudWatchLoggingOptions:
+            Enabled: true
+            LogGroupName: !Ref FirehoseLogGroup
+            LogStreamName: !Ref S3BackupLogStream
           CompressionFormat: GZIP
           ErrorOutputPrefix: "firehose-errors/!{firehose:error-output-type}/"
           RoleARN: !GetAtt FirehoseRole.Arn
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
 
   CloudWatchMetricStreamRole:
     Type: AWS::IAM::Role
@@ -147,6 +211,9 @@ Resources:
                   - firehose:PutRecord
                   - firehose:PutRecordBatch
                 Resource: !GetAtt FirehoseDeliveryStream.Arn
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
 
   CloudWatchMetricStream:
     Type: AWS::CloudWatch::MetricStream
@@ -155,6 +222,7 @@ Resources:
       FirehoseArn: !GetAtt FirehoseDeliveryStream.Arn
       RoleArn: !GetAtt CloudWatchMetricStreamRole.Arn
       OutputFormat: opentelemetry1.0
+      IncludeLinkedAccountsMetrics: !If [IncludeLinkedAccountMetrics, true, false]
       IncludeFilters: !If
         - UseIncludeFilters
         - - Namespace: !Ref FilterNamespace1
@@ -195,6 +263,9 @@ Resources:
             - Namespace: !Ref FilterNamespace5
             - !Ref AWS::NoValue
         - !Ref AWS::NoValue
+      Tags:
+        - Key: Integration
+          Value: BrontoCloudWatchMetrics
 
 Outputs:
   FirehoseDeliveryStreamArn:
