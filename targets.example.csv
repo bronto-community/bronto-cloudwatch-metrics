@@ -1,4 +1,4 @@
-profile,aws_region,stack_name,bronto_region,secret_name,include_linked_accounts,filter_mode,namespace_1,namespace_2,namespace_3,namespace_4,namespace_5
-production,eu-west-1,bronto-metrics-production,eu,bronto/ingestion,false,Include,AWS/EC2,AWS/RDS,AWS/ApplicationELB,,
-staging,eu-west-1,bronto-metrics-staging,eu,bronto/ingestion,false,Include,AWS/Lambda,AWS/ECS,ContainerInsights,,
-monitoring,us-east-1,bronto-metrics-monitoring,us,bronto/ingestion,true,Exclude,AWS/Usage,,,,
+profile,aws_region,stack_name,bronto_region,secret_name,include_linked_accounts,filter_mode,namespace_1,namespace_2,namespace_3,namespace_4,namespace_5,namespace_6,namespace_7,namespace_8,namespace_9,namespace_10
+production,eu-west-1,bronto-metrics-production,eu,bronto/ingestion,false,Include,AWS/EC2,AWS/RDS,AWS/ApplicationELB,,,,,,,
+staging,eu-west-1,bronto-metrics-staging,eu,bronto/ingestion,false,Include,AWS/Lambda,AWS/ECS,ContainerInsights,,,,,,,
+monitoring,us-east-1,bronto-metrics-monitoring,us,bronto/ingestion,true,Exclude,AWS/Usage,,,,,,,,,,
